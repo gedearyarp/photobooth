@@ -151,14 +151,18 @@ export default function Booth({ room }: { room: string }) {
           remoteEl.current.srcObject = rs;
           remoteEl.current.play().catch(() => {});
         }
-        setRemoteLive(true);
       };
-      pc.onconnectionstatechange = () => {
+      // only call it "live" once media can actually flow
+      const update = () => {
         if (pcRef.current?.pc !== pc) return;
-        const st = pc.connectionState;
-        if (st === "connected") setRemoteLive(true);
-        if (st === "failed" || st === "closed") setRemoteLive(false);
+        const ice = pc.iceConnectionState;
+        const live =
+          (pc.connectionState === "connected" || ice === "connected" || ice === "completed") &&
+          !!remoteStreamRef.current;
+        setRemoteLive(live);
       };
+      pc.onconnectionstatechange = update;
+      pc.oniceconnectionstatechange = update;
       pcRef.current = { pc, peer };
       return pc;
     },
@@ -362,6 +366,7 @@ export default function Booth({ room }: { room: string }) {
   // the host places the call, and re-dials if it drops or nobody answered
   useEffect(() => {
     if (!partnerId || !amHost || !me.camOk || !partnerCam) return;
+    if (window.location.search.includes("nortc")) return; // debug: test the snapshot fallback
     const check = () => {
       const c = pcRef.current;
       const st = c?.pc.connectionState;
@@ -380,7 +385,7 @@ export default function Booth({ room }: { room: string }) {
       setPeekOn(false);
       return;
     }
-    const t = setTimeout(() => setPeekOn(true), 9000);
+    const t = setTimeout(() => setPeekOn(true), 5000);
     return () => clearTimeout(t);
   }, [partnerId, me.camOk, partnerCam, remoteLive]);
 
@@ -391,7 +396,7 @@ export default function Booth({ room }: { room: string }) {
       if (!videoEl.current) return;
       const data = peekFrame(videoEl.current, c);
       if (data) send({ t: "peek", from: meRef.current.id, data });
-    }, 300);
+    }, 200);
     return () => clearInterval(iv);
   }, [peekOn, phase, send]);
 
@@ -510,7 +515,10 @@ export default function Booth({ room }: { room: string }) {
       {remoteLive ? (
         <video ref={remoteRef} muted playsInline autoPlay />
       ) : peek && them ? (
-        <img className="peek" src={peek} alt="" />
+        <>
+          <img className="peek" src={peek} alt="" />
+          <span className="netnote">low-bandwidth mode</span>
+        </>
       ) : (
         <div className="empty">
           {them ? (

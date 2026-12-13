@@ -54,8 +54,8 @@ export function peekFrame(video: HTMLVideoElement, c: HTMLCanvasElement): string
   const vw = video.videoWidth;
   const vh = video.videoHeight;
   if (!vw || !vh) return null;
-  const W = 240;
-  const H = 192;
+  const W = 320;
+  const H = 256;
   c.width = W;
   c.height = H;
   const target = W / H;
@@ -67,7 +67,7 @@ export function peekFrame(video: HTMLVideoElement, c: HTMLCanvasElement): string
   }
   const ctx = c.getContext("2d")!;
   ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
-  return c.toDataURL("image/jpeg", 0.5);
+  return c.toDataURL("image/jpeg", 0.55);
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {

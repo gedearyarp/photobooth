@@ -21,6 +21,17 @@ export const CELL_W = 600;
 export const CELL_H = 480;
 
 // Public STUN servers for the live side-by-side video (WebRTC).
+// Optional TURN relay (makes live video work on strict networks): set these three env vars.
+const TURN_URL = process.env.NEXT_PUBLIC_TURN_URL;
 export const ICE_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+  ...(TURN_URL
+    ? [
+        {
+          urls: TURN_URL.split(",").map((u) => u.trim()),
+          username: process.env.NEXT_PUBLIC_TURN_USERNAME,
+          credential: process.env.NEXT_PUBLIC_TURN_CREDENTIAL,
+        },
+      ]
+    : []),
 ];

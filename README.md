@@ -66,3 +66,15 @@ Colors and type live at the top of `app/globals.css` (airmail red `#c8102e`, blu
 - Live video is peer-to-peer WebRTC with public STUN only (no TURN server). On strict networks it can't connect; the booth then falls back to swapping small snapshots about 3 times a second over Supabase so you can still line up poses.
 - The shot timing starts when each browser receives `start`, so the two sides can be a few hundred ms apart. Fine for a photobooth.
 - Supabase free tier limits concurrent realtime connections (200) and messages. Plenty for a launch; upgrade if a reel really blows up.
+
+## Smoother live video on strict networks (optional TURN)
+
+Without TURN, some pairs (mobile data, office or uni Wi-Fi) can't connect peer to peer and get the low-bandwidth snapshot view. To fix that, get free TURN credentials (for example Metered or Cloudflare Realtime TURN) and add on Vercel:
+
+```
+NEXT_PUBLIC_TURN_URL=turn:your.turn.host:443?transport=tcp
+NEXT_PUBLIC_TURN_USERNAME=...
+NEXT_PUBLIC_TURN_CREDENTIAL=...
+```
+
+Add `?nortc` to a booth URL to force the snapshot fallback when testing.

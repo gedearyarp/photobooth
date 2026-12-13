@@ -157,6 +157,17 @@ a { color: inherit; }
   padding: 20px;
   background: repeating-linear-gradient(-45deg, #e4ded1 0 10px, #ddd6c8 10px 20px);
 }
+.frame .netnote {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  background: rgba(21, 21, 21, 0.75);
+  color: var(--paper);
+  padding: 2px 6px;
+}
 .frame .empty .display { font-size: 34px; }
 .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
 .input {
@@ -198,6 +209,17 @@ a { color: inherit; }
   letter-spacing: 0.03em;
   padding: 2px 8px;
   border: 1.5px solid var(--ink);
+}
+.frame .netnote {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  background: rgba(21, 21, 21, 0.75);
+  color: var(--paper);
+  padding: 2px 6px;
 }
 .frame .empty .display { font-size: clamp(20px, 3vw, 34px); }
 .lobby-row .input { flex: 1 1 160px; }
