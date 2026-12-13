@@ -5,7 +5,7 @@ import "@fontsource/courier-prime/700.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Arya & Kim Photobooth · two cities, one strip",
+  title: "Airmail Photobooth · two cities, one strip",
   description: "A photobooth for long-distance besties. Open a booth, send the link, get one strip.",
 };
 

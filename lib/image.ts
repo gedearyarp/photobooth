@@ -79,7 +79,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-export type Column = { city: string; time: string; frames: string[] };
+export type Column = { name: string; city: string; time: string; frames: string[] };
 
 function cssFont(varName: string, fallback: string) {
   const v = getComputedStyle(document.body).getPropertyValue(varName).trim();
@@ -147,10 +147,11 @@ export async function composeStrip(cols: [Column, Column], room: string): Promis
   cols.forEach((col, ci) => {
     ctx.font = `60px ${display}`;
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(col.city.toUpperCase().slice(0, 16), xs[ci], B + 66);
+    ctx.fillText(col.name.toUpperCase().slice(0, 14), xs[ci], B + 66);
     ctx.font = `bold 22px ${mono}`;
     ctx.fillStyle = ci === 0 ? RED : BLUE;
-    ctx.fillText(`LOCAL TIME ${col.time}`, xs[ci] + 2, B + 98);
+    const sub = col.name && col.name !== col.city ? `${col.city.toUpperCase()} · ${col.time}` : `LOCAL TIME ${col.time}`;
+    ctx.fillText(sub.slice(0, 34), xs[ci] + 2, B + 98);
     ctx.fillStyle = INK;
   });
 

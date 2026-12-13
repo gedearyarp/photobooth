@@ -14,6 +14,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const order = (a: PeerInfo, b: PeerInfo) => a.joinedAt - b.joinedAt || (a.id < b.id ? -1 : 1);
 
+function savedName() {
+  try {
+    return (localStorage.getItem("booth-name") || "").toUpperCase();
+  } catch {
+    return "";
+  }
+}
+
+// What to call someone: their name, or their city if they left it blank
+const label = (p: { name?: string; city: string }) => (p.name || "").trim() || p.city;
+
 function defaultCity() {
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
@@ -41,6 +52,7 @@ export default function Booth({ room }: { room: string }) {
   // ---------- identity ----------
   const [me, setMe] = useState<PeerInfo>(() => ({
     id: crypto.randomUUID().slice(0, 8),
+    name: savedName(),
     city: defaultCity(),
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
     joinedAt: Date.now(),
@@ -351,7 +363,7 @@ export default function Booth({ room }: { room: string }) {
 
   useEffect(() => {
     if (connected) sayHello();
-  }, [me.ready, me.camOk, me.city, connected, sayHello]);
+  }, [me.ready, me.camOk, me.city, me.name, connected, sayHello]);
 
   // ---------- live video wiring ----------
   const partnerId = partner?.id;
@@ -422,8 +434,8 @@ export default function Booth({ room }: { room: string }) {
       (async () => {
         setPhase("printing");
         const p = partnerRef.current!;
-        const mineCol: Column = { city: meRef.current.city, time: f.myTime, frames: f.mine };
-        const theirCol: Column = { city: p.city, time: f.theirTime, frames: f.theirs };
+        const mineCol: Column = { name: label(meRef.current), city: meRef.current.city, time: f.myTime, frames: f.mine };
+        const theirCol: Column = { name: label(p), city: p.city, time: f.theirTime, frames: f.theirs };
         const cols: [Column, Column] = order(meRef.current, p) < 0 ? [mineCol, theirCol] : [theirCol, mineCol];
         const url = await composeStrip(cols, room);
         setStrip(url);
@@ -472,7 +484,7 @@ export default function Booth({ room }: { room: string }) {
     if (!strip) return;
     const a = document.createElement("a");
     a.href = strip;
-    a.download = `arya-kim-strip-${room}.jpg`;
+    a.download = `airmail-strip-${room}.jpg`;
     a.click();
   };
 
@@ -480,7 +492,7 @@ export default function Booth({ room }: { room: string }) {
     if (!strip) return;
     try {
       const blob = await (await fetch(strip)).blob();
-      const file = new File([blob], `arya-kim-strip-${room}.jpg`, { type: "image/jpeg" });
+      const file = new File([blob], `airmail-strip-${room}.jpg`, { type: "image/jpeg" });
       if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: BOOTH.stripTitle });
       else saveStrip();
     } catch {}
@@ -506,7 +518,7 @@ export default function Booth({ room }: { room: string }) {
           </div>
         </div>
       )}
-      <span className="tag">{me.city} · you</span>
+      <span className="tag">{label(me)} · you</span>
     </div>
   );
 
@@ -523,7 +535,7 @@ export default function Booth({ room }: { room: string }) {
         <div className="empty">
           {them ? (
             <div>
-              <div className="display dots">{them.camOk ? "Connecting video" : `${them.city} is here`}</div>
+              <div className="display dots">{them.camOk ? "Connecting video" : `${label(them)} is here`}</div>
               <p>{them.camOk ? "linking your cameras" : "waiting for their camera"}</p>
             </div>
           ) : (
@@ -534,16 +546,21 @@ export default function Booth({ room }: { room: string }) {
           )}
         </div>
       )}
-      {them && <span className="tag">{them.city}</span>}
+      {them && <span className="tag">{label(them)}</span>}
     </div>
   );
 
   const pair = meLeft ? [myCell, theirCell] : [theirCell, myCell];
 
+  // "ARYA & KIM PHOTOBOOTH" once both are here, otherwise the brand
+  const title = them
+    ? `${label(meLeft ? me : peers[them.id] ?? them)} & ${label(meLeft ? peers[them.id] ?? them : me)} PHOTOBOOTH`
+    : BOOTH.name;
+
   const colsForMini = (() => {
     const p = partnerRef.current;
-    const mine = { city: me.city, frames: f.mine };
-    const theirs = { city: p?.city ?? "…", frames: f.theirs };
+    const mine = { city: label(me), frames: f.mine };
+    const theirs = { city: p ? label(peers[p.id] ?? p) : "…", frames: f.theirs };
     return !p || order(me, p) < 0 ? [mine, theirs] : [theirs, mine];
   })();
 
@@ -571,7 +588,7 @@ export default function Booth({ room }: { room: string }) {
       <main className="booth">
         <div className="topbar">
           <Link href="/" className="display">
-            {BOOTH.name}
+            {title}
           </Link>
           <span className="kicker">
             booth {room} · {connected ? "connected" : "connecting"}
@@ -607,9 +624,24 @@ export default function Booth({ room }: { room: string }) {
             <div className="pair">{pair}</div>
             <div className="row lobby-row">
               <input
-                className="input"
+                className="input name"
+                value={me.name}
+                maxLength={12}
+                placeholder="YOUR NAME"
+                onChange={(e) => {
+                  const name = e.target.value.toUpperCase();
+                  setMe((m) => ({ ...m, name }));
+                  try {
+                    localStorage.setItem("booth-name", name);
+                  } catch {}
+                }}
+                aria-label="Your name"
+              />
+              <input
+                className="input city"
                 value={me.city}
                 maxLength={16}
+                placeholder="CITY"
                 onChange={(e) => setMe((m) => ({ ...m, city: e.target.value.toUpperCase() }))}
                 aria-label="Your city"
               />
@@ -624,9 +656,9 @@ export default function Booth({ room }: { room: string }) {
               {!partner
                 ? "ready unlocks once your other half joins"
                 : partner.ready
-                ? `${partner.city} is ready. 4 shots, 3 2 1 each.`
+                ? `${label(partner)} is ready. 4 shots, 3 2 1 each.`
                 : me.ready
-                ? `waiting for ${partner.city} to hit ready`
+                ? `waiting for ${label(partner)} to hit ready`
                 : "both hit ready to start. 4 shots, 3 2 1 each."}
             </p>
           </section>

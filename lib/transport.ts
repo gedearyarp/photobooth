@@ -11,6 +11,7 @@ export type Msg =
 
 export type PeerInfo = {
   id: string;
+  name: string;
   city: string;
   tz: string;
   joinedAt: number;
