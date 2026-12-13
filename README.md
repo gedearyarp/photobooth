@@ -1,0 +1,67 @@
+# Airmail Booth
+
+A photobooth for long-distance besties. One person opens a booth and sends the link, both hit ready, and you each strike 4 prompted poses at the same moment from your own city. Both screens get the same black and white strip: two columns, airmail border, city names, local times and a postmark.
+
+Stack: Next.js 15 (App Router) + Supabase Realtime (broadcast only). No database tables, no storage bucket, no auth. Photos go straight from one browser to the other through the realtime channel and are never saved on a server.
+
+## Run it locally (no Supabase needed)
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:3000, click **Open a booth**, then open the same booth URL in a second tab. Without Supabase keys the app runs in LOCAL MODE and the two tabs talk over `BroadcastChannel`, so you can test the whole flow on one laptop.
+
+## Make it work across devices (Supabase)
+
+1. Create a free project at supabase.com.
+2. Project Settings > API: copy the **Project URL** and the **anon public key**.
+3. `cp .env.example .env.local` and fill in:
+   ```
+   NEXT_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...
+   ```
+4. Restart `npm run dev`. The LOCAL MODE banner disappears.
+
+That's all: Realtime broadcast on public channels works out of the box. If you turned on "private channels only" in Realtime settings, turn it off for this app.
+
+## Deploy (Vercel)
+
+1. Push this folder to a GitHub repo.
+2. Import it on vercel.com.
+3. Add the two `NEXT_PUBLIC_SUPABASE_*` env vars.
+4. Deploy. The camera needs HTTPS, which Vercel gives you.
+
+## How it works
+
+| Piece | Where |
+| --- | --- |
+| Landing + "open a booth" (random 6 char room id) | `app/page.tsx` |
+| Booth flow: lobby, synced shoot, printing, done | `components/Booth.tsx` |
+| Realtime transport (Supabase or BroadcastChannel) | `lib/transport.ts` |
+| B&W capture, grain, vignette, strip compositing | `lib/image.ts` |
+| Synth sounds (tick, shutter, chime, printer) | `lib/sound.ts` |
+| Prompts, timings, titles, optional music | `lib/config.ts` |
+
+Sync flow:
+- Each tab sends a small `hello` heartbeat every 1.5s (city, timezone, ready, camera ok).
+- The first two people in the room are the pair; a third visitor sees "booth full".
+- Whoever opened the booth first is the host. When both are ready, the host broadcasts `start` and both run the same timed sequence locally (prompt, 3 2 1, shutter).
+- Each photo is a 600x480 JPEG (about 40 to 70 KB) sent as its own broadcast message. Missing photos are re-requested every 3.5s.
+- Both browsers composite the strip with the host on the left, so the two strips match.
+
+## Customise
+
+Everything for a new "drop" is in `lib/config.ts`:
+- `prompts`: the 4 poses. They are written so the two halves connect across the strip (half a heart, waving across the map).
+- `stripTitle`, `name`, `tagline`.
+- `music`: put a track you have the rights to in `/public` and set `music: { src: "/track.mp3", volume: 0.6 }`. It starts on both devices when the shoot starts.
+
+Colors and type live at the top of `app/globals.css` (airmail red `#c8102e`, blue `#1d3c8f`, Anton + Courier Prime, self-hosted via `@fontsource`).
+
+## Known limits
+
+- Partners don't see each other's live video (that would need WebRTC). They see each other's photos land in the mini strip as soon as each shot is taken.
+- The shot timing starts when each browser receives `start`, so the two sides can be a few hundred ms apart. Fine for a photobooth.
+- Supabase free tier limits concurrent realtime connections (200) and messages. Plenty for a launch; upgrade if a reel really blows up.
