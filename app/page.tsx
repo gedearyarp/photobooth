@@ -41,7 +41,7 @@ export default function Home() {
         <aside className="sample" aria-hidden>
           <div className="sample-head">
             <span>LONDON</span>
-            <span>JAKARTA</span>
+            <span>HONG KONG</span>
           </div>
           <div className="sample-grid">
             {Array.from({ length: 8 }).map((_, i) => (
