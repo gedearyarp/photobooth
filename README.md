@@ -1,4 +1,4 @@
-# Airmail Booth
+# Arya & Kim Photobooth
 
 A photobooth for long-distance besties. One person opens a booth and sends the link, both hit ready, and you each strike 4 prompted poses at the same moment from your own city. Both screens get the same black and white strip: two columns, airmail border, city names, local times and a postmark.
 

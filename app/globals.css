@@ -88,6 +88,7 @@ a { color: inherit; }
   align-items: center;
   min-height: calc(100dvh - 24px);
 }
+.brand { font-size: 26px; margin-bottom: 18px; }
 .landing h1 { font-size: clamp(64px, 10vw, 132px); margin: 18px 0 22px; }
 .landing h1 .red { color: var(--red); }
 .landing p.lede { font-size: 18px; line-height: 1.5; max-width: 30em; margin: 0 0 30px; }

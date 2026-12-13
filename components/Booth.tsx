@@ -467,7 +467,7 @@ export default function Booth({ room }: { room: string }) {
     if (!strip) return;
     const a = document.createElement("a");
     a.href = strip;
-    a.download = `airmail-strip-${room}.jpg`;
+    a.download = `arya-kim-strip-${room}.jpg`;
     a.click();
   };
 
@@ -475,7 +475,7 @@ export default function Booth({ room }: { room: string }) {
     if (!strip) return;
     try {
       const blob = await (await fetch(strip)).blob();
-      const file = new File([blob], `airmail-strip-${room}.jpg`, { type: "image/jpeg" });
+      const file = new File([blob], `arya-kim-strip-${room}.jpg`, { type: "image/jpeg" });
       if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: BOOTH.stripTitle });
       else saveStrip();
     } catch {}

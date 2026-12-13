@@ -1,7 +1,7 @@
 // Everything you'd want to tweak for a new "drop" lives here.
 
 export const BOOTH = {
-  name: "AIRMAIL BOOTH",
+  name: "ARYA & KIM PHOTOBOOTH",
   tagline: "a photobooth for long-distance besties",
   stripTitle: "TWO CITIES, ONE STRIP",
 

@@ -17,6 +17,7 @@ export default function Home() {
       <div className="edge" />
       <main className="landing">
         <section>
+          <div className="brand display">{BOOTH.name}</div>
           <span className="stamp">PAR AVION</span>
           <h1 className="display">
             Two cities.
@@ -33,7 +34,7 @@ export default function Home() {
           <ol className="steps">
             <li><b>01</b> open a booth, send the link</li>
             <li><b>02</b> you both hit ready, wherever you are</li>
-            <li><b>03</b> 4 prompts, 4 poses, 1 strip to keep</li>
+            <li><b>03</b> 4 shots, 3 2 1 each, 1 strip to keep</li>
           </ol>
         </section>
 
