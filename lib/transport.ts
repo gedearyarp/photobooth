@@ -5,7 +5,9 @@ export type Msg =
   | { t: "bye"; from: string }
   | { t: "start"; from: string; round: number }
   | { t: "frame"; from: string; round: number; idx: number; data: string; time: string }
-  | { t: "resend"; from: string; to: string; round: number };
+  | { t: "resend"; from: string; to: string; round: number }
+  | { t: "rtc"; from: string; to: string; kind: "offer" | "answer"; sdp: string }
+  | { t: "peek"; from: string; data: string };
 
 export type PeerInfo = {
   id: string;

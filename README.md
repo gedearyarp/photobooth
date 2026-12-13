@@ -45,6 +45,7 @@ That's all: Realtime broadcast on public channels works out of the box. If you t
 | Prompts, timings, titles, optional music | `lib/config.ts` |
 
 Sync flow:
+- Both cameras show live side by side (WebRTC, signalled over the same channel), in the same left/right order as the final strip.
 - Each tab sends a small `hello` heartbeat every 1.5s (city, timezone, ready, camera ok).
 - The first two people in the room are the pair; a third visitor sees "booth full".
 - Whoever opened the booth first is the host. When both are ready, the host broadcasts `start` and both run the same timed sequence locally (prompt, 3 2 1, shutter).
@@ -54,7 +55,7 @@ Sync flow:
 ## Customise
 
 Everything for a new "drop" is in `lib/config.ts`:
-- `prompts`: the 4 poses. They are written so the two halves connect across the strip (half a heart, waving across the map).
+- `shots` and the timings: 4 shots, a 3 2 1 countdown each, no pose prompts.
 - `stripTitle`, `name`, `tagline`.
 - `music`: put a track you have the rights to in `/public` and set `music: { src: "/track.mp3", volume: 0.6 }`. It starts on both devices when the shoot starts.
 
@@ -62,6 +63,6 @@ Colors and type live at the top of `app/globals.css` (airmail red `#c8102e`, blu
 
 ## Known limits
 
-- Partners don't see each other's live video (that would need WebRTC). They see each other's photos land in the mini strip as soon as each shot is taken.
+- Live video is peer-to-peer WebRTC with public STUN only (no TURN server). On strict networks it can't connect; the booth then falls back to swapping small snapshots about 3 times a second over Supabase so you can still line up poses.
 - The shot timing starts when each browser receives `start`, so the two sides can be a few hundred ms apart. Fine for a photobooth.
 - Supabase free tier limits concurrent realtime connections (200) and messages. Plenty for a launch; upgrade if a reel really blows up.

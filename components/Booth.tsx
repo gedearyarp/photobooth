@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BOOTH } from "@/lib/config";
-import { captureFrame, composeStrip, type Column } from "@/lib/image";
+import { BOOTH, ICE_SERVERS } from "@/lib/config";
+import { captureFrame, composeStrip, peekFrame, type Column } from "@/lib/image";
 import { chime, printer, shutter, tick, unlockAudio } from "@/lib/sound";
 import { createTransport, type Msg, type PeerInfo, type Transport } from "@/lib/transport";
 
@@ -21,6 +21,20 @@ function defaultCity() {
   } catch {
     return "HERE";
   }
+}
+
+// Send one complete SDP (non-trickle ICE) so each side needs a single message.
+function waitIce(pc: RTCPeerConnection) {
+  return new Promise<void>((res) => {
+    if (pc.iceGatheringState === "complete") return res();
+    const t = setTimeout(res, 2500);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") {
+        clearTimeout(t);
+        res();
+      }
+    });
+  });
 }
 
 export default function Booth({ room }: { room: string }) {
@@ -59,14 +73,14 @@ export default function Booth({ room }: { room: string }) {
     myTime: "",
     theirTime: "",
   });
-  const [frameTick, setFrameTick] = useState(0); // re-render when frames arrive
-  const [shot, setShot] = useState(-1);
+  const [frameTick, setFrameTick] = useState(0);
+  const [shot, setShot] = useState(-1); // -1 = get ready
   const [count, setCount] = useState(0);
   const [flashKey, setFlashKey] = useState(0);
   const [strip, setStrip] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // ---------- camera ----------
+  // ---------- my camera ----------
   const streamRef = useRef<MediaStream | null>(null);
   const videoEl = useRef<HTMLVideoElement | null>(null);
   const [camErr, setCamErr] = useState<string | null>(null);
@@ -102,6 +116,55 @@ export default function Booth({ room }: { room: string }) {
     return () => streamRef.current?.getTracks().forEach((t) => t.stop());
   }, [startCamera]);
 
+  // ---------- their camera (WebRTC, with a low-fps fallback) ----------
+  const pcRef = useRef<{ pc: RTCPeerConnection; peer: string } | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
+  const remoteEl = useRef<HTMLVideoElement | null>(null);
+  const [remoteLive, setRemoteLive] = useState(false);
+  const [peek, setPeek] = useState<string | null>(null);
+
+  const remoteRef = useCallback((el: HTMLVideoElement | null) => {
+    remoteEl.current = el;
+    if (el && remoteStreamRef.current) {
+      el.srcObject = remoteStreamRef.current;
+      el.play().catch(() => {});
+    }
+  }, []);
+
+  const closePc = useCallback(() => {
+    pcRef.current?.pc.close();
+    pcRef.current = null;
+    remoteStreamRef.current = null;
+    setRemoteLive(false);
+  }, []);
+
+  const makePc = useCallback(
+    (peer: string) => {
+      closePc();
+      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const s = streamRef.current;
+      s?.getTracks().forEach((t) => pc.addTrack(t, s));
+      pc.ontrack = (e) => {
+        const rs = e.streams[0] || new MediaStream([e.track]);
+        remoteStreamRef.current = rs;
+        if (remoteEl.current) {
+          remoteEl.current.srcObject = rs;
+          remoteEl.current.play().catch(() => {});
+        }
+        setRemoteLive(true);
+      };
+      pc.onconnectionstatechange = () => {
+        if (pcRef.current?.pc !== pc) return;
+        const st = pc.connectionState;
+        if (st === "connected") setRemoteLive(true);
+        if (st === "failed" || st === "closed") setRemoteLive(false);
+      };
+      pcRef.current = { pc, peer };
+      return pc;
+    },
+    [closePc]
+  );
+
   // ---------- who's who ----------
   const everyone = useMemo(() => [me, ...Object.values(peers)].sort(order), [me, peers]);
   const myIndex = everyone.findIndex((p) => p.id === me.id);
@@ -112,6 +175,33 @@ export default function Booth({ room }: { room: string }) {
   // ---------- messaging ----------
   const send = useCallback((m: Msg) => transportRef.current?.send(m), []);
   const sayHello = useCallback(() => send({ t: "hello", from: meRef.current.id, peer: meRef.current }), [send]);
+
+  const callPeer = useCallback(
+    async (peer: string) => {
+      try {
+        const pc = makePc(peer);
+        await pc.setLocalDescription(await pc.createOffer());
+        await waitIce(pc);
+        if (pcRef.current?.pc !== pc) return;
+        send({ t: "rtc", from: meRef.current.id, to: peer, kind: "offer", sdp: pc.localDescription!.sdp });
+      } catch {}
+    },
+    [makePc, send]
+  );
+
+  const answerPeer = useCallback(
+    async (peer: string, sdp: string) => {
+      try {
+        const pc = makePc(peer);
+        await pc.setRemoteDescription({ type: "offer", sdp });
+        await pc.setLocalDescription(await pc.createAnswer());
+        await waitIce(pc);
+        if (pcRef.current?.pc !== pc) return;
+        send({ t: "rtc", from: meRef.current.id, to: peer, kind: "answer", sdp: pc.localDescription!.sdp });
+      } catch {}
+    },
+    [makePc, send]
+  );
 
   const sendMyFrames = useCallback(() => {
     const f = framesRef.current;
@@ -124,10 +214,12 @@ export default function Booth({ room }: { room: string }) {
     async (round: number) => {
       chime();
       const alive = () => roundRef.current === round && phaseRef.current === "shooting";
-      for (let i = 0; i < BOOTH.prompts.length; i++) {
+      setShot(-1);
+      await sleep(BOOTH.firstDelayMs);
+      for (let i = 0; i < BOOTH.shots; i++) {
         if (!alive()) return;
         setShot(i);
-        await sleep(BOOTH.promptMs);
+        if (i > 0) await sleep(BOOTH.betweenMs);
         for (let n = 3; n >= 1; n--) {
           if (!alive()) return;
           setCount(n);
@@ -144,9 +236,8 @@ export default function Booth({ room }: { room: string }) {
         f.mine[i] = data;
         setFrameTick((t) => t + 1);
         send({ t: "frame", from: meRef.current.id, round, idx: i, data, time: f.myTime });
-        await sleep(BOOTH.afterShotMs);
       }
-      setShot(-1);
+      await sleep(600);
       if (alive()) setPhase("waiting");
     },
     [send]
@@ -213,6 +304,18 @@ export default function Booth({ room }: { room: string }) {
         case "resend":
           if (m.to === myId && m.round === roundRef.current) sendMyFrames();
           break;
+        case "rtc":
+          if (m.to !== myId) return;
+          if (m.kind === "offer") answerPeer(m.from, m.sdp);
+          else {
+            const cur = pcRef.current;
+            if (cur && cur.peer === m.from && cur.pc.signalingState === "have-local-offer")
+              cur.pc.setRemoteDescription({ type: "answer", sdp: m.sdp }).catch(() => {});
+          }
+          break;
+        case "peek":
+          setPeek(m.data);
+          break;
       }
     });
 
@@ -238,15 +341,61 @@ export default function Booth({ room }: { room: string }) {
       clearInterval(hb);
       clearInterval(prune);
       t.close();
+      closePc();
     };
-  }, [room, sayHello, onStart, sendMyFrames]);
+  }, [room, sayHello, onStart, sendMyFrames, answerPeer, closePc]);
 
-  // re-announce whenever my own state changes
   useEffect(() => {
     if (connected) sayHello();
   }, [me.ready, me.camOk, me.city, connected, sayHello]);
 
-  // host kicks things off when both are ready
+  // ---------- live video wiring ----------
+  const partnerId = partner?.id;
+  const partnerCam = partner?.camOk ?? false;
+
+  // drop the call when the partner leaves or changes
+  useEffect(() => {
+    if (pcRef.current && pcRef.current.peer !== partnerId) closePc();
+    if (!partnerId) setPeek(null);
+  }, [partnerId, closePc]);
+
+  // the host places the call, and re-dials if it drops or nobody answered
+  useEffect(() => {
+    if (!partnerId || !amHost || !me.camOk || !partnerCam) return;
+    const check = () => {
+      const c = pcRef.current;
+      const st = c?.pc.connectionState;
+      if (!c || c.peer !== partnerId || st === "failed" || st === "closed" || st === "disconnected" || c.pc.signalingState === "have-local-offer")
+        callPeer(partnerId);
+    };
+    check();
+    const iv = setInterval(check, 8000);
+    return () => clearInterval(iv);
+  }, [partnerId, partnerCam, amHost, me.camOk, callPeer]);
+
+  // fallback: if no live video after a while, trade small snapshots instead
+  const [peekOn, setPeekOn] = useState(false);
+  useEffect(() => {
+    if (!partnerId || !me.camOk || !partnerCam || remoteLive) {
+      setPeekOn(false);
+      return;
+    }
+    const t = setTimeout(() => setPeekOn(true), 9000);
+    return () => clearTimeout(t);
+  }, [partnerId, me.camOk, partnerCam, remoteLive]);
+
+  useEffect(() => {
+    if (!peekOn || phase === "printing" || phase === "done") return;
+    const c = document.createElement("canvas");
+    const iv = setInterval(() => {
+      if (!videoEl.current) return;
+      const data = peekFrame(videoEl.current, c);
+      if (data) send({ t: "peek", from: meRef.current.id, data });
+    }, 300);
+    return () => clearInterval(iv);
+  }, [peekOn, phase, send]);
+
+  // ---------- start + print ----------
   const startedRef = useRef(-1);
   useEffect(() => {
     if (phase !== "lobby" || !amHost || !partner) return;
@@ -258,10 +407,9 @@ export default function Booth({ room }: { room: string }) {
     onStart(round);
   }, [phase, amHost, partner, me, send, onStart]);
 
-  // when both halves are in, print
   const f = framesRef.current;
-  const mineDone = f.mine.filter(Boolean).length === BOOTH.prompts.length;
-  const theirsDone = f.theirs.filter(Boolean).length === BOOTH.prompts.length;
+  const mineDone = f.mine.filter(Boolean).length === BOOTH.shots;
+  const theirsDone = f.theirs.filter(Boolean).length === BOOTH.shots;
 
   useEffect(() => {
     if (phase !== "waiting") return;
@@ -271,7 +419,6 @@ export default function Booth({ room }: { room: string }) {
         const p = partnerRef.current!;
         const mineCol: Column = { city: meRef.current.city, time: f.myTime, frames: f.mine };
         const theirCol: Column = { city: p.city, time: f.theirTime, frames: f.theirs };
-        // left column = whoever opened the booth first, so both strips match
         const cols: [Column, Column] = order(meRef.current, p) < 0 ? [mineCol, theirCol] : [theirCol, mineCol];
         const url = await composeStrip(cols, room);
         setStrip(url);
@@ -281,7 +428,6 @@ export default function Booth({ room }: { room: string }) {
       })();
       return;
     }
-    // missing photos? ask for them again every few seconds
     const iv = setInterval(() => {
       if (partnerRef.current) send({ t: "resend", from: meRef.current.id, to: partnerRef.current.id, round: roundRef.current });
     }, 3500);
@@ -335,14 +481,62 @@ export default function Booth({ room }: { room: string }) {
     } catch {}
   };
 
-  // ---------- render ----------
-  const leftIsMe = !partner || order(me, partner) < 0;
-  const p = partnerRef.current;
+  // ---------- render helpers ----------
+  const them = (phase === "lobby" ? partner : partnerRef.current) ?? partner;
+  const meLeft = !them || order(me, them) < 0;
+
+  const myCell = (
+    <div className="frame live" key="me">
+      <video ref={videoRef} muted playsInline autoPlay />
+      {!me.camOk && (
+        <div className="empty">
+          <div>
+            <div className="display">{camErr ? "No camera" : "Camera"}</div>
+            <p>{camErr ?? "Allow camera access to join the strip."}</p>
+            {camErr && (
+              <button className="btn ghost" onClick={startCamera}>
+                Try again
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <span className="tag">{me.city} · you</span>
+    </div>
+  );
+
+  const theirCell = (
+    <div className="frame live" key="them">
+      {remoteLive ? (
+        <video ref={remoteRef} muted playsInline autoPlay />
+      ) : peek && them ? (
+        <img className="peek" src={peek} alt="" />
+      ) : (
+        <div className="empty">
+          {them ? (
+            <div>
+              <div className="display dots">{them.camOk ? "Connecting video" : `${them.city} is here`}</div>
+              <p>{them.camOk ? "linking your cameras" : "waiting for their camera"}</p>
+            </div>
+          ) : (
+            <div>
+              <div className="display dots">Waiting for your half</div>
+              <p>Send them this booth&apos;s link. Any city, any timezone.</p>
+            </div>
+          )}
+        </div>
+      )}
+      {them && <span className="tag">{them.city}</span>}
+    </div>
+  );
+
+  const pair = meLeft ? [myCell, theirCell] : [theirCell, myCell];
+
   const colsForMini = (() => {
+    const p = partnerRef.current;
     const mine = { city: me.city, frames: f.mine };
     const theirs = { city: p?.city ?? "…", frames: f.theirs };
-    const meFirst = p ? order(me, p) < 0 : true;
-    return meFirst ? [mine, theirs] : [theirs, mine];
+    return !p || order(me, p) < 0 ? [mine, theirs] : [theirs, mine];
   })();
 
   const MiniStrip = (
@@ -352,7 +546,7 @@ export default function Booth({ room }: { room: string }) {
         <span>{colsForMini[1].city}</span>
       </div>
       <div className="mini-grid">
-        {Array.from({ length: BOOTH.prompts.length }).flatMap((_, r) =>
+        {Array.from({ length: BOOTH.shots }).flatMap((_, r) =>
           colsForMini.map((c, ci) => (
             <div key={`${r}-${ci}`} className={`cell ${c.frames[r] ? "" : "pending"}`}>
               {c.frames[r] && <img src={c.frames[r]} alt="" />}
@@ -401,98 +595,46 @@ export default function Booth({ room }: { room: string }) {
 
         {/* ---------------- LOBBY ---------------- */}
         {phase === "lobby" && !isFull && (
-          <div className="cards" style={{ direction: leftIsMe ? "ltr" : "rtl" }}>
-            <section className="card" style={{ direction: "ltr" }}>
-              <div className="label">
-                <h2 className="display">You</h2>
-                {me.ready ? <span className="pill ok">ready</span> : <span className="pill wait">not ready</span>}
-              </div>
-              <div className="frame">
-                <video ref={videoRef} muted playsInline autoPlay />
-                {!me.camOk && (
-                  <div className="empty">
-                    <div>
-                      <div className="display">{camErr ? "No camera" : "Camera"}</div>
-                      <p>{camErr ?? "Allow camera access to join the strip."}</p>
-                      {camErr && (
-                        <button className="btn ghost" onClick={startCamera}>
-                          Try again
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-              <div className="row">
-                <input
-                  className="input"
-                  value={me.city}
-                  maxLength={16}
-                  onChange={(e) => setMe((m) => ({ ...m, city: e.target.value.toUpperCase() }))}
-                  aria-label="Your city"
-                />
-                <button className={`btn ${me.ready ? "on" : ""}`} disabled={!me.camOk || !partner} onClick={toggleReady}>
-                  {me.ready ? "Ready ✓" : "I'm ready"}
-                </button>
-              </div>
-              {!partner && <p className="kicker" style={{ marginTop: 12 }}>ready unlocks once your other half joins</p>}
-            </section>
-
-            <section className="card" style={{ direction: "ltr" }}>
-              <div className="label">
-                <h2 className="display">Your other half</h2>
-                {partner ? (
-                  partner.ready ? <span className="pill ok">ready</span> : <span className="pill wait">joined</span>
-                ) : (
-                  <span className="pill red">waiting</span>
-                )}
-              </div>
-              <div className="frame">
-                <div className="empty">
-                  {partner ? (
-                    <div>
-                      <div className="display">{partner.city} is here</div>
-                      <p>{partner.ready ? "Ready when you are." : partner.camOk ? "Getting ready" : "Turning on their camera"}</p>
-                    </div>
-                  ) : (
-                    <div>
-                      <div className="display dots">Waiting for your half</div>
-                      <p>Send them this booth&apos;s link. Any city, any timezone.</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="row">
-                <button className="btn ghost" onClick={copyLink}>
-                  {copied ? "Link copied ✓" : "Send the link"}
-                </button>
-              </div>
-            </section>
-          </div>
+          <section className="card">
+            <div className="pair">{pair}</div>
+            <div className="row lobby-row">
+              <input
+                className="input"
+                value={me.city}
+                maxLength={16}
+                onChange={(e) => setMe((m) => ({ ...m, city: e.target.value.toUpperCase() }))}
+                aria-label="Your city"
+              />
+              <button className="btn ghost" onClick={copyLink}>
+                {copied ? "Link copied ✓" : "Send the link"}
+              </button>
+              <button className={`btn ${me.ready ? "on" : ""}`} disabled={!me.camOk || !partner} onClick={toggleReady}>
+                {me.ready ? "Ready ✓" : "I'm ready"}
+              </button>
+            </div>
+            <p className="kicker" style={{ marginTop: 12 }}>
+              {!partner
+                ? "ready unlocks once your other half joins"
+                : partner.ready
+                ? `${partner.city} is ready. 4 shots, 3 2 1 each.`
+                : me.ready
+                ? `waiting for ${partner.city} to hit ready`
+                : "both hit ready to start. 4 shots, 3 2 1 each."}
+            </p>
+          </section>
         )}
 
         {/* ---------------- SHOOTING / WAITING ---------------- */}
         {(phase === "shooting" || phase === "waiting") && (
           <div className="shoot">
             <div className="stage">
-              <div className="frame">
-                <video ref={videoRef} muted playsInline autoPlay />
-                {phase === "waiting" && (
-                  <div className="empty" style={{ background: "rgba(244,239,228,.88)" }}>
-                    <div>
-                      <div className="display dots" style={{ fontSize: 44 }}>Waiting for {p?.city}</div>
-                      <p>their photos are on the way</p>
-                    </div>
-                  </div>
-                )}
-              </div>
-              {phase === "shooting" && shot >= 0 && (
-                <div className="prompt" key={shot}>
-                  <div className="kicker">
-                    pose {shot + 1}/{BOOTH.prompts.length}
-                  </div>
-                  <div className="display">{BOOTH.prompts[shot].title}</div>
-                  <div className="hint">{BOOTH.prompts[shot].hint}</div>
+              <div className="pair">{pair}</div>
+              {phase === "shooting" && (
+                <div className="shotbadge">{shot < 0 ? "get ready" : `${shot + 1} / ${BOOTH.shots}`}</div>
+              )}
+              {phase === "waiting" && (
+                <div className="overlay">
+                  <div className="display dots">Collecting your strip</div>
                 </div>
               )}
               {count > 0 && (

@@ -49,6 +49,27 @@ export function captureFrame(video: HTMLVideoElement): string {
   return c.toDataURL("image/jpeg", 0.8);
 }
 
+// Small low-quality frame, used only as a fallback live preview when WebRTC can't connect.
+export function peekFrame(video: HTMLVideoElement, c: HTMLCanvasElement): string | null {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const W = 240;
+  const H = 192;
+  c.width = W;
+  c.height = H;
+  const target = W / H;
+  let sw = vw;
+  let sh = vw / target;
+  if (sh > vh) {
+    sh = vh;
+    sw = vh * target;
+  }
+  const ctx = c.getContext("2d")!;
+  ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
+  return c.toDataURL("image/jpeg", 0.5);
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((res, rej) => {
     const im = new Image();
