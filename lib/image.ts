@@ -180,7 +180,10 @@ export async function composeStrip(cols: [Column, Column], room: string): Promis
   const date = new Date()
     .toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
     .toUpperCase();
-  ctx.fillText(`${BOOTH.name}  ·  ${date}`, x0 + 4, fy + 162);
+  ctx.fillText(`${BOOTH.name}  ·  ${date}`, x0 + 4, fy + 156);
+  ctx.fillStyle = RED;
+  ctx.fillText(BOOTH.site, x0 + 4, fy + 192);
+  ctx.fillStyle = INK;
 
   // Postmark stamp, slightly rotated, overlapping the last photo
   const px = W - B - PAD - 120;

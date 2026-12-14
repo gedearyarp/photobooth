@@ -4,6 +4,7 @@ export const BOOTH = {
   name: "AIRMAIL PHOTOBOOTH",
   tagline: "a photobooth for long-distance besties",
   stripTitle: "TWO CITIES, ONE STRIP",
+  site: "photobooth.gedearya.com", // printed under the strip
 
   shots: 4,
 

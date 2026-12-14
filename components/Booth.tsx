@@ -271,6 +271,7 @@ export default function Booth({ room }: { room: string }) {
       setStrip(null);
       setFrameTick((t) => t + 1);
       setPhase("shooting");
+      setMe((m) => ({ ...m, ready: false }));
       if (BOOTH.music) {
         const a = new Audio(BOOTH.music.src);
         a.volume = BOOTH.music.volume;
@@ -362,8 +363,12 @@ export default function Booth({ room }: { room: string }) {
   }, [room, sayHello, onStart, sendMyFrames, answerPeer, closePc]);
 
   useEffect(() => {
+    setMe((m) => (m.phase === phase ? m : { ...m, phase }));
+  }, [phase]);
+
+  useEffect(() => {
     if (connected) sayHello();
-  }, [me.ready, me.camOk, me.city, me.name, connected, sayHello]);
+  }, [me.phase, me.ready, me.camOk, me.city, me.name, connected, sayHello]);
 
   // ---------- live video wiring ----------
   const partnerId = partner?.id;
@@ -417,6 +422,7 @@ export default function Booth({ room }: { room: string }) {
   useEffect(() => {
     if (phase !== "lobby" || !amHost || !partner) return;
     if (!(me.ready && me.camOk && partner.ready && partner.camOk)) return;
+    if (partner.phase && partner.phase !== "lobby") return;
     const round = roundRef.current + 1;
     if (startedRef.current === round) return;
     startedRef.current = round;
@@ -451,6 +457,15 @@ export default function Booth({ room }: { room: string }) {
     return () => clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, mineDone, theirsDone, frameTick]);
+
+  // if their photos never show up, don't spin forever
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    setStuck(false);
+    if (phase !== "waiting") return;
+    const t = setTimeout(() => setStuck(true), 15000);
+    return () => clearTimeout(t);
+  }, [phase]);
 
   const partnerGone =
     (phase === "shooting" || phase === "waiting") && partnerRef.current && !peers[partnerRef.current.id];
@@ -674,7 +689,17 @@ export default function Booth({ room }: { room: string }) {
               )}
               {phase === "waiting" && (
                 <div className="overlay">
-                  <div className="display dots">Collecting your strip</div>
+                  {stuck ? (
+                    <div>
+                      <div className="display">{them ? label(peers[them.id] ?? them) : "They"} didn&apos;t shoot</div>
+                      <p>Their photos never arrived. Go back and both hit ready again.</p>
+                      <button className="btn" onClick={backToLobby}>
+                        Back to lobby
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="display dots">Collecting your strip</div>
+                  )}
                 </div>
               )}
               {count > 0 && (

@@ -16,6 +16,7 @@ export type PeerInfo = {
   tz: string;
   joinedAt: number;
   ready: boolean;
+  phase?: string; // which screen they are on, so a start is only sent to someone in the lobby
   camOk: boolean;
 };
 

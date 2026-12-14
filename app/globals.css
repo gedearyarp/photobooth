@@ -117,7 +117,7 @@ a { color: inherit; }
 .sample-foot { font-family: var(--font-display); font-size: 26px; margin-top: 12px; }
 
 /* ---------- Booth ---------- */
-.booth { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
+.booth { max-width: 1440px; margin: 0 auto; padding: 28px 20px 60px; }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 28px; flex-wrap: wrap; }
 .topbar .display { font-size: 34px; }
 .topbar a { text-decoration: none; }
@@ -249,7 +249,7 @@ a { color: inherit; }
 .overlay .display { font-size: clamp(30px, 5vw, 52px); }
 
 /* shooting */
-.shoot { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 28px; align-items: start; }
+.shoot { display: grid; grid-template-columns: minmax(0, 1fr) clamp(250px, 22vw, 340px); gap: 28px; align-items: start; }
 .stage { position: relative; }
 .stage .frame { aspect-ratio: 5 / 4; }
 .count {
@@ -258,7 +258,7 @@ a { color: inherit; }
   display: grid;
   place-items: center;
   font-family: var(--font-display);
-  font-size: clamp(120px, 22vw, 240px);
+  font-size: clamp(84px, 20vw, 240px);
   color: var(--paper);
   text-shadow: 0 6px 0 var(--red);
   pointer-events: none;
@@ -274,7 +274,7 @@ a { color: inherit; }
   border-image: var(--airmail) 12;
   padding: 8px;
 }
-.mini-head { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-family: var(--font-display); font-size: 16px; margin-bottom: 6px; }
+.mini-head { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-family: var(--font-display); font-size: 22px; margin-bottom: 8px; }
 .mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .mini-grid .cell { aspect-ratio: 5 / 4; background: #d9d3c6; overflow: hidden; }
 .mini-grid .cell img { width: 100%; height: 100%; object-fit: cover; display: block; animation: develop 1.6s ease-out; }
@@ -324,6 +324,9 @@ a { color: inherit; }
   .landing { grid-template-columns: 1fr; gap: 40px; padding-top: 32px; }
   .cards { grid-template-columns: 1fr; }
   .shoot { grid-template-columns: 1fr; }
-  .mini { max-width: 260px; justify-self: center; }
+  .mini { width: min(300px, 100%); justify-self: center; }
+  .shotbadge { font-size: 15px; top: 6px; padding: 2px 8px; border-width: 4px; }
+  .frame .tag { font-size: 12px; left: 4px; bottom: 4px; padding: 1px 5px; }
+  .frame .netnote { font-size: 9px; }
   .done { grid-template-columns: 1fr; }
 }
