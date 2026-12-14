@@ -3,6 +3,7 @@ import "@fontsource/anton/400.css";
 import "@fontsource/courier-prime/400.css";
 import "@fontsource/courier-prime/700.css";
 import "./globals.css";
+import InAppNotice from "@/components/InAppNotice";
 
 export const metadata: Metadata = {
   title: "Airmail Photobooth · two cities, one strip",
@@ -18,7 +19,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <InAppNotice />
+        {children}
+      </body>
     </html>
   );
 }

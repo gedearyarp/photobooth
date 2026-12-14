@@ -46,10 +46,10 @@ That's all: Realtime broadcast on public channels works out of the box. If you t
 
 Sync flow:
 - Both cameras show live side by side (WebRTC, signalled over the same channel), in the same left/right order as the final strip.
-- Each tab sends a small `hello` heartbeat every 1.5s (city, timezone, ready, camera ok).
+- Each tab sends a small `hello` heartbeat every 4s (a refresh keeps the same id via sessionStorage) (city, timezone, ready, camera ok).
 - The first two people in the room are the pair; a third visitor sees "booth full".
-- Whoever opened the booth first is the host. When both are ready, the host broadcasts `start` and both run the same timed sequence locally (prompt, 3 2 1, shutter).
-- Each photo is a 600x480 JPEG (about 40 to 70 KB) sent as its own broadcast message. Missing photos are re-requested every 3.5s.
+- Whoever opened the booth first is the host. When both are ready, the host broadcasts `start` (repeated until the partner is seen shooting; both back out to the lobby after 3.5s if not) and delays its own countdown by half the measured round trip so both shutters line up.
+- Each photo is a clean 600x480 JPEG (about 40 KB) sent as its own broadcast message; film grain is added when the strip is composed. Only missing photos are re-requested.
 - Both browsers composite the strip with the host on the left, so the two strips match.
 
 ## Customise
@@ -78,3 +78,7 @@ NEXT_PUBLIC_TURN_CREDENTIAL=...
 ```
 
 Add `?nortc` to a booth URL to force the snapshot fallback when testing.
+
+## Supabase limits to watch
+
+Free plan: 200 concurrent connections, 100 messages/second for the whole project, 256 KB per broadcast. Exceeding messages/second disconnects every client, so keep this app on its own Supabase project and upgrade to Pro if it gets busy.

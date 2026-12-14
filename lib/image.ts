@@ -25,29 +25,59 @@ export function captureFrame(video: HTMLVideoElement): string {
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, CELL_W, CELL_H);
   ctx.restore();
 
-  // Manual B&W + contrast + grain + vignette (ctx.filter isn't reliable on Safari).
+  // Manual B&W + contrast + vignette (ctx.filter isn't reliable on Safari).
+  // Grain is added later, in composeStrip, so the frame stays small (~40 KB vs ~70 KB) on the wire.
   const img = ctx.getImageData(0, 0, CELL_W, CELL_H);
   const d = img.data;
-  const cx = CELL_W / 2;
-  const cy = CELL_H / 2;
-  const maxR = Math.hypot(cx, cy);
-  for (let y = 0; y < CELL_H; y++) {
-    for (let x = 0; x < CELL_W; x++) {
-      const i = (y * CELL_W + x) * 4;
-      let l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      l = l / 255;
-      l = l * l * (3 - 2 * l); // S-curve contrast
-      l = l * 255 * 1.04 + 6;
-      const r = Math.hypot(x - cx, y - cy) / maxR;
-      l *= 1 - 0.28 * r * r; // vignette
-      l += (Math.random() - 0.5) * 22; // grain
-      l = l < 0 ? 0 : l > 255 ? 255 : l;
-      d[i] = d[i + 1] = d[i + 2] = l;
-    }
+  const curve = toneCurve();
+  const vig = vignette();
+  for (let p = 0, i = 0; p < vig.length; p++, i += 4) {
+    const l = curve[(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) | 0] * vig[p];
+    d[i] = d[i + 1] = d[i + 2] = l;
   }
   ctx.putImageData(img, 0, 0);
   return c.toDataURL("image/jpeg", 0.8);
 }
+
+let _curve: Uint8ClampedArray | null = null;
+function toneCurve() {
+  if (_curve) return _curve;
+  _curve = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) {
+    const l = v / 255;
+    _curve[v] = (l * l * (3 - 2 * l)) * 255 * 1.04 + 6; // S-curve contrast
+  }
+  return _curve;
+}
+
+let _vig: Float32Array | null = null;
+function vignette() {
+  if (_vig) return _vig;
+  _vig = new Float32Array(CELL_W * CELL_H);
+  const cx = CELL_W / 2;
+  const cy = CELL_H / 2;
+  const max2 = cx * cx + cy * cy;
+  for (let y = 0; y < CELL_H; y++)
+    for (let x = 0; x < CELL_W; x++) {
+      const r2 = ((x - cx) ** 2 + (y - cy) ** 2) / max2;
+      _vig[y * CELL_W + x] = 1 - 0.28 * r2;
+    }
+  return _vig;
+}
+
+function addGrain(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, amount: number) {
+  const g = ctx.getImageData(x, y, w, h);
+  const d = g.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (Math.random() - 0.5) * amount;
+    d[i] += n;
+    d[i + 1] += n;
+    d[i + 2] += n;
+  }
+  ctx.putImageData(g, x, y);
+}
+
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 // Small low-quality frame, used only as a fallback live preview when WebRTC can't connect.
 export function peekFrame(video: HTMLVideoElement, c: HTMLCanvasElement): string | null {
@@ -101,12 +131,17 @@ export async function composeStrip(cols: [Column, Column], room: string): Promis
   const W = B * 2 + PAD * 2 + CELL_W * 2 + GAP;
   const H = B * 2 + HEAD + CELL_H * 4 + GAP * 3 + FOOT;
 
+  // let the "posting" screen paint before the heavy pixel work starts
+  await nextFrame();
+
   const c = document.createElement("canvas");
   c.width = W;
   c.height = H;
-  const ctx = c.getContext("2d")!;
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
   const display = cssFont("--font-display", "Impact, sans-serif");
   const mono = cssFont("--font-mono", "Courier New, monospace");
+  // make sure the canvas has the real fonts, not a fallback, on slow connections
+  await Promise.all([document.fonts.load(`60px ${display}`), document.fonts.load(`bold 22px ${mono}`)]).catch(() => {});
 
   // Airmail diagonal stripes
   ctx.fillStyle = PAPER;
@@ -131,14 +166,7 @@ export async function composeStrip(cols: [Column, Column], room: string): Promis
   ctx.restore();
 
   // Paper grain
-  const g = ctx.getImageData(B, B, W - B * 2, H - B * 2);
-  for (let i = 0; i < g.data.length; i += 4) {
-    const n = (Math.random() - 0.5) * 10;
-    g.data[i] += n;
-    g.data[i + 1] += n;
-    g.data[i + 2] += n;
-  }
-  ctx.putImageData(g, B, B);
+  addGrain(ctx, B, B, W - B * 2, H - B * 2, 10);
 
   // Column headers
   const x0 = B + PAD;
@@ -164,6 +192,7 @@ export async function composeStrip(cols: [Column, Column], room: string): Promis
       if (src) {
         const im = await loadImage(src);
         ctx.drawImage(im, xs[ci], y, CELL_W, CELL_H);
+        addGrain(ctx, xs[ci], y, CELL_W, CELL_H, 22); // film grain, added here instead of before sending
       } else {
         ctx.fillStyle = "#cfc9bd";
         ctx.fillRect(xs[ci], y, CELL_W, CELL_H);
@@ -211,5 +240,8 @@ export async function composeStrip(cols: [Column, Column], room: string): Promis
   ctx.fillText("✈ VIA AIRMAIL ✈", 0, 44);
   ctx.restore();
 
-  return c.toDataURL("image/jpeg", 0.92);
+  // a blob URL instead of a ~1 MB base64 string: cheaper to keep in state, download and share
+  return new Promise<string>((res, rej) =>
+    c.toBlob((b) => (b ? res(URL.createObjectURL(b)) : rej(new Error("toBlob failed"))), "image/jpeg", 0.92)
+  );
 }

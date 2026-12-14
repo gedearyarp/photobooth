@@ -5,19 +5,22 @@ export type Msg =
   | { t: "bye"; from: string }
   | { t: "start"; from: string; round: number }
   | { t: "frame"; from: string; round: number; idx: number; data: string; time: string }
-  | { t: "resend"; from: string; to: string; round: number }
+  | { t: "resend"; from: string; to: string; round: number; need: number[] }
   | { t: "rtc"; from: string; to: string; kind: "offer" | "answer"; sdp: string }
-  | { t: "peek"; from: string; data: string };
+  | { t: "peek"; from: string; data: string }
+  | { t: "ping"; from: string; to: string; ts: number }
+  | { t: "pong"; from: string; to: string; ts: number };
 
 export type PeerInfo = {
-  id: string;
+  id: string; // stable for this tab, survives a refresh
+  sid: string; // new on every page load, so a refresh can be told apart
   name: string;
   city: string;
   tz: string;
   joinedAt: number;
   ready: boolean;
-  phase?: string; // which screen they are on, so a start is only sent to someone in the lobby
   camOk: boolean;
+  phase?: string; // which screen they are on, so a start is only sent to someone in the lobby
 };
 
 export interface Transport {
@@ -36,7 +39,6 @@ export function hasSupabase() {
 }
 
 // Supabase Realtime "broadcast" only: no tables, no storage, nothing to migrate.
-// Every photo is sent as its own small JPEG message, well under the broadcast size limit.
 function supabaseTransport(room: string): Transport {
   const client = createClient(SUPABASE_URL!, SUPABASE_KEY!, {
     realtime: { params: { eventsPerSecond: 20 } },

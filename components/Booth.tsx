@@ -22,6 +22,33 @@ function savedName() {
   }
 }
 
+// Same id + join time across a refresh of this tab, so a refresh isn't seen as a new person.
+function loadIdentity(room: string): { id: string; joinedAt: number } {
+  const fresh = { id: crypto.randomUUID().slice(0, 8), joinedAt: Date.now() };
+  try {
+    const k = `booth-id:${room}`;
+    const saved = sessionStorage.getItem(k);
+    if (saved) return JSON.parse(saved);
+    sessionStorage.setItem(k, JSON.stringify(fresh));
+  } catch {}
+  return fresh;
+}
+
+function saveIdentity(room: string, v: { id: string; joinedAt: number }) {
+  try {
+    sessionStorage.setItem(`booth-id:${room}`, JSON.stringify(v));
+  } catch {}
+}
+
+// Anything arriving over the channel is untrusted: only accept small JPEG data URLs and short strings.
+const isJpeg = (s: unknown): s is string =>
+  typeof s === "string" && s.startsWith("data:image/jpeg;base64,") && s.length < 400_000;
+const clip = (s: unknown, n: number) => (typeof s === "string" ? s.slice(0, n) : "");
+
+const HEARTBEAT_MS = 4000;
+const PEER_TIMEOUT_MS = 12000;
+const MAX_DIALS = 4;
+
 // What to call someone: their name, or their city if they left it blank
 const label = (p: { name?: string; city: string }) => (p.name || "").trim() || p.city;
 
@@ -51,11 +78,11 @@ function waitIce(pc: RTCPeerConnection) {
 export default function Booth({ room }: { room: string }) {
   // ---------- identity ----------
   const [me, setMe] = useState<PeerInfo>(() => ({
-    id: crypto.randomUUID().slice(0, 8),
+    ...loadIdentity(room),
+    sid: crypto.randomUUID().slice(0, 8),
     name: savedName(),
     city: defaultCity(),
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
-    joinedAt: Date.now(),
     ready: false,
     camOk: false,
   }));
@@ -91,6 +118,15 @@ export default function Booth({ room }: { room: string }) {
   const [flashKey, setFlashKey] = useState(0);
   const [strip, setStrip] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const rttRef = useRef(0); // measured round trip to the partner, used to line up both countdowns
+
+  // the pair is always the two earliest joiners; computed from refs for use inside message handlers
+  const pairNow = () => [meRef.current, ...Object.values(peersRef.current)].sort(order).slice(0, 2);
+  const partnerNow = () => {
+    const two = pairNow();
+    return two.some((p) => p.id === meRef.current.id) ? two.find((p) => p.id !== meRef.current.id) ?? null : null;
+  };
 
   // ---------- my camera ----------
   const streamRef = useRef<MediaStream | null>(null);
@@ -219,12 +255,16 @@ export default function Booth({ room }: { room: string }) {
     [makePc, send]
   );
 
-  const sendMyFrames = useCallback(() => {
-    const f = framesRef.current;
-    f.mine.forEach((data, idx) => {
-      if (data) send({ t: "frame", from: meRef.current.id, round: roundRef.current, idx, data, time: f.myTime });
-    });
-  }, [send]);
+  const sendMyFrames = useCallback(
+    (need: number[]) => {
+      const f = framesRef.current;
+      need.forEach((idx) => {
+        const data = f.mine[idx];
+        if (data) send({ t: "frame", from: meRef.current.id, round: roundRef.current, idx, data, time: f.myTime });
+      });
+    },
+    [send]
+  );
 
   const runSequence = useCallback(
     async (round: number) => {
@@ -260,11 +300,14 @@ export default function Booth({ room }: { room: string }) {
   );
 
   const onStart = useCallback(
-    (round: number) => {
+    (round: number, from: string) => {
       if (phaseRef.current !== "lobby") return;
-      const all = [meRef.current, ...Object.values(peersRef.current)].sort(order).slice(0, 2);
-      const p = all.find((x) => x.id !== meRef.current.id);
+      const two = [meRef.current, ...Object.values(peersRef.current)].sort(order).slice(0, 2);
+      if (!two.some((x) => x.id === meRef.current.id)) return; // a third visitor never joins the shoot
+      if (two[0].id !== from) return; // only the host can start a round
+      const p = two.find((x) => x.id !== meRef.current.id);
       if (!p) return;
+      setNotice(null);
       roundRef.current = round;
       partnerRef.current = p;
       framesRef.current = { mine: [], theirs: [], myTime: "", theirTime: "" };
@@ -292,12 +335,35 @@ export default function Booth({ room }: { room: string }) {
       if (ok) sayHello();
     });
     t.onMessage((m) => {
+      if (!m || typeof m !== "object" || typeof m.from !== "string") return;
       const myId = meRef.current.id;
-      if (m.from === myId) return;
+      if (m.from === myId) {
+        // same id from another page load = this tab was duplicated; take a new identity
+        if (m.t === "hello" && m.peer?.sid !== meRef.current.sid) {
+          const fresh = { id: crypto.randomUUID().slice(0, 8), joinedAt: Date.now() };
+          saveIdentity(room, fresh);
+          setMe((x) => ({ ...x, ...fresh }));
+        }
+        return;
+      }
       switch (m.t) {
         case "hello": {
           const isNew = !peersRef.current[m.from];
-          setPeers((ps) => ({ ...ps, [m.from]: { ...m.peer, lastSeen: Date.now() } }));
+          const p = m.peer;
+          if (!p || typeof p.joinedAt !== "number") return;
+          const clean: Peer = {
+            id: m.from,
+            sid: clip(p.sid, 16),
+            name: clip(p.name, 14),
+            city: clip(p.city, 16) || "?",
+            tz: clip(p.tz, 40),
+            joinedAt: p.joinedAt,
+            ready: !!p.ready,
+            camOk: !!p.camOk,
+            phase: clip(p.phase, 12),
+            lastSeen: Date.now(),
+          };
+          setPeers((ps) => ({ ...ps, [m.from]: clean }));
           if (isNew) sayHello();
           break;
         }
@@ -308,10 +374,11 @@ export default function Booth({ room }: { room: string }) {
           });
           break;
         case "start":
-          onStart(m.round);
+          if (typeof m.round === "number") onStart(m.round, m.from);
           break;
         case "frame": {
           if (m.round !== roundRef.current || m.from !== partnerRef.current?.id) return;
+          if (!isJpeg(m.data) || !Number.isInteger(m.idx) || m.idx < 0 || m.idx >= BOOTH.shots) return;
           const f = framesRef.current;
           f.theirs[m.idx] = m.data;
           f.theirTime = m.time;
@@ -319,10 +386,11 @@ export default function Booth({ room }: { room: string }) {
           break;
         }
         case "resend":
-          if (m.to === myId && m.round === roundRef.current) sendMyFrames();
+          if (m.to === myId && m.round === roundRef.current && Array.isArray(m.need))
+            sendMyFrames(m.need.filter((i) => Number.isInteger(i) && i >= 0 && i < BOOTH.shots));
           break;
         case "rtc":
-          if (m.to !== myId) return;
+          if (m.to !== myId || m.from !== partnerNow()?.id || typeof m.sdp !== "string") return;
           if (m.kind === "offer") answerPeer(m.from, m.sdp);
           else {
             const cur = pcRef.current;
@@ -331,19 +399,28 @@ export default function Booth({ room }: { room: string }) {
           }
           break;
         case "peek":
-          setPeek(m.data);
+          if (m.from === partnerNow()?.id && isJpeg(m.data)) setPeek(m.data);
+          break;
+        case "ping":
+          if (m.to === myId) send({ t: "pong", from: myId, to: m.from, ts: m.ts });
+          break;
+        case "pong":
+          if (m.to === myId && typeof m.ts === "number") {
+            const sample = Date.now() - m.ts;
+            if (sample >= 0 && sample < 5000) rttRef.current = rttRef.current ? rttRef.current * 0.7 + sample * 0.3 : sample;
+          }
           break;
       }
     });
 
-    const hb = setInterval(sayHello, 1500);
+    const hb = setInterval(sayHello, HEARTBEAT_MS);
     const prune = setInterval(() => {
       const now = Date.now();
       setPeers((ps) => {
         const next: Record<string, Peer> = {};
         let changed = false;
         for (const [k, v] of Object.entries(ps)) {
-          if (now - v.lastSeen < 5500) next[k] = v;
+          if (now - v.lastSeen < PEER_TIMEOUT_MS) next[k] = v;
           else changed = true;
         }
         return changed ? next : ps;
@@ -360,7 +437,8 @@ export default function Booth({ room }: { room: string }) {
       t.close();
       closePc();
     };
-  }, [room, sayHello, onStart, sendMyFrames, answerPeer, closePc]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, sayHello, onStart, sendMyFrames, answerPeer, closePc, send]);
 
   useEffect(() => {
     setMe((m) => (m.phase === phase ? m : { ...m, phase }));
@@ -372,28 +450,49 @@ export default function Booth({ room }: { room: string }) {
 
   // ---------- live video wiring ----------
   const partnerId = partner?.id;
+  const partnerSid = partner?.sid;
   const partnerCam = partner?.camOk ?? false;
+  const dialRef = useRef({ attempts: 0, at: 0 });
 
-  // drop the call when the partner leaves or changes
+  // drop the call when the partner leaves, changes, or reloads their page
   useEffect(() => {
-    if (pcRef.current && pcRef.current.peer !== partnerId) closePc();
+    closePc();
+    dialRef.current = { attempts: 0, at: 0 };
     if (!partnerId) setPeek(null);
-  }, [partnerId, closePc]);
+  }, [partnerId, partnerSid, closePc]);
 
-  // the host places the call, and re-dials if it drops or nobody answered
+  // the host places the call and re-dials only on a real failure, a few times at most;
+  // after that the snapshot fallback carries on
   useEffect(() => {
     if (!partnerId || !amHost || !me.camOk || !partnerCam) return;
     if (window.location.search.includes("nortc")) return; // debug: test the snapshot fallback
     const check = () => {
       const c = pcRef.current;
       const st = c?.pc.connectionState;
-      if (!c || c.peer !== partnerId || st === "failed" || st === "closed" || st === "disconnected" || c.pc.signalingState === "have-local-offer")
-        callPeer(partnerId);
+      if (st === "connected") {
+        dialRef.current.attempts = 0;
+        return;
+      }
+      const unanswered = c?.pc.signalingState === "have-local-offer" && Date.now() - dialRef.current.at > 8000;
+      const dead = !c || c.peer !== partnerId || st === "failed" || st === "closed" || unanswered;
+      if (!dead || dialRef.current.attempts >= MAX_DIALS) return;
+      dialRef.current.attempts++;
+      dialRef.current.at = Date.now();
+      callPeer(partnerId);
     };
     check();
-    const iv = setInterval(check, 8000);
+    const iv = setInterval(check, 4000);
     return () => clearInterval(iv);
-  }, [partnerId, partnerCam, amHost, me.camOk, callPeer]);
+  }, [partnerId, partnerSid, partnerCam, amHost, me.camOk, callPeer]);
+
+  // the host measures the round trip so it can delay its own countdown to match the partner's
+  useEffect(() => {
+    if (!partnerId || !amHost || phase !== "lobby") return;
+    const ping = () => send({ t: "ping", from: meRef.current.id, to: partnerId, ts: Date.now() });
+    ping();
+    const iv = setInterval(ping, HEARTBEAT_MS);
+    return () => clearInterval(iv);
+  }, [partnerId, amHost, phase, send]);
 
   // fallback: if no live video after a while, trade small snapshots instead
   const [peekOn, setPeekOn] = useState(false);
@@ -406,14 +505,18 @@ export default function Booth({ room }: { room: string }) {
     return () => clearTimeout(t);
   }, [partnerId, me.camOk, partnerCam, remoteLive]);
 
+  // 2 fps in the lobby, 5 fps while shooting, nothing when the tab is hidden or the shoot is over
   useEffect(() => {
-    if (!peekOn || phase === "printing" || phase === "done") return;
+    if (!peekOn || (phase !== "lobby" && phase !== "shooting")) return;
     const c = document.createElement("canvas");
-    const iv = setInterval(() => {
-      if (!videoEl.current) return;
-      const data = peekFrame(videoEl.current, c);
-      if (data) send({ t: "peek", from: meRef.current.id, data });
-    }, 200);
+    const iv = setInterval(
+      () => {
+        if (document.hidden || !videoEl.current) return;
+        const data = peekFrame(videoEl.current, c);
+        if (data) send({ t: "peek", from: meRef.current.id, data });
+      },
+      phase === "shooting" ? 200 : 500
+    );
     return () => clearInterval(iv);
   }, [peekOn, phase, send]);
 
@@ -427,8 +530,36 @@ export default function Booth({ room }: { room: string }) {
     if (startedRef.current === round) return;
     startedRef.current = round;
     send({ t: "start", from: me.id, round });
-    onStart(round);
+    const delay = Math.min(rttRef.current / 2, 500);
+    setTimeout(() => onStart(round, me.id), delay);
   }, [phase, amHost, partner, me, send, onStart]);
+
+  // a lost "start" must not leave one person shooting alone: the host repeats it, and either side
+  // backs out to the lobby if the other one still hasn't left the lobby after a few seconds
+  useEffect(() => {
+    if (phase !== "shooting") return;
+    const round = roundRef.current;
+    const t0 = Date.now();
+    const p0 = partnerRef.current;
+    const iAmHost = !!p0 && order(meRef.current, p0) < 0;
+    const iv = setInterval(() => {
+      const p = p0 && peersRef.current[p0.id];
+      if (p && p.phase && p.phase !== "lobby") return clearInterval(iv);
+      if (Date.now() - t0 > 3500) {
+        clearInterval(iv);
+        if (roundRef.current !== round || phaseRef.current !== "shooting") return;
+        setNotice(`${p0 ? label(p || p0) : "Your other half"} didn't get the start. Both hit ready again.`);
+        setPhase("lobby");
+        setShot(-1);
+        setCount(0);
+        setMe((m) => ({ ...m, ready: false }));
+        return;
+      }
+      if (iAmHost) send({ t: "start", from: meRef.current.id, round });
+    }, 600);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
 
   const f = framesRef.current;
   const mineDone = f.mine.filter(Boolean).length === BOOTH.shots;
@@ -452,7 +583,9 @@ export default function Booth({ room }: { room: string }) {
       return;
     }
     const iv = setInterval(() => {
-      if (partnerRef.current) send({ t: "resend", from: meRef.current.id, to: partnerRef.current.id, round: roundRef.current });
+      const need = Array.from({ length: BOOTH.shots }, (_, i) => i).filter((i) => !framesRef.current.theirs[i]);
+      if (partnerRef.current && need.length)
+        send({ t: "resend", from: meRef.current.id, to: partnerRef.current.id, round: roundRef.current, need });
     }, 3500);
     return () => clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -477,8 +610,14 @@ export default function Booth({ room }: { room: string }) {
     setMe((m) => ({ ...m, ready: false }));
   };
 
+  // strips are blob URLs: free the old one when a new strip replaces it
+  useEffect(() => () => {
+    if (strip) URL.revokeObjectURL(strip);
+  }, [strip]);
+
   const toggleReady = () => {
     unlockAudio();
+    setNotice(null);
     setMe((m) => ({ ...m, ready: !m.ready }));
   };
 
@@ -634,6 +773,11 @@ export default function Booth({ room }: { room: string }) {
         )}
 
         {/* ---------------- LOBBY ---------------- */}
+        {phase === "lobby" && !isFull && notice && (
+          <div className="banner" style={{ background: "var(--red)" }}>
+            {notice}
+          </div>
+        )}
         {phase === "lobby" && !isFull && (
           <section className="card">
             <div className="pair">{pair}</div>
